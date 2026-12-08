@@ -1,66 +1,85 @@
 import requests
-
-from typing import List
+from typing import List, Optional
 from logstream import log
+import os
+
+def search_pexels(query: str, api_key: str, it: int, min_dur: int) -> List[str]:
+    headers = {"Authorization": api_key}
+    qurl = f"https://api.pexels.com/videos/search?query={query}&per_page={it}"
+    
+    try:
+        r = requests.get(qurl, headers=headers, timeout=10)
+        r.raise_for_status()
+        response = r.json()
+        
+        video_urls = []
+        for video in response.get("videos", []):
+            if video.get("duration", 0) < min_dur:
+                continue
+            
+            # Find best quality
+            best_url = ""
+            max_res = 0
+            for file in video.get("video_files", []):
+                res = file.get("width", 0) * file.get("height", 0)
+                if res > max_res:
+                    best_url = file.get("link", "")
+                    max_res = res
+            
+            if best_url:
+                video_urls.append(best_url)
+        return video_urls
+    except Exception as e:
+        log(f"Pexels search failed: {e}", "error")
+        return []
+
+def search_pixabay(query: str, api_key: str, it: int, min_dur: int) -> List[str]:
+    # Pixabay API: https://pixabay.com/api/docs/
+    # Key is passed as a query parameter 'key'
+    qurl = f"https://pixabay.com/api/videos/?key={api_key}&q={query}&per_page={it}&video_type=all"
+    
+    try:
+        r = requests.get(qurl, timeout=10)
+        r.raise_for_status()
+        response = r.json()
+        
+        video_urls = []
+        for video in response.get("hits", []):
+            if video.get("duration", 0) < min_dur:
+                continue
+            
+            # Pixabay returns different resolutions directly in the 'videos' dict
+            videos = video.get("videos", {})
+            # Prefer larger/better quality if available
+            # Pixabay structure example: {'large': {'url': '...', ...}, 'medium': {'url': '...', ...}}
+            for res in ['large', 'medium', 'small']:
+                if res in videos:
+                    video_urls.append(videos[res]['url'])
+                    break # Take the first best one found
+                    
+        return video_urls
+    except Exception as e:
+        log(f"Pixabay search failed: {e}", "error")
+        return []
 
 def search_for_stock_videos(query: str, api_key: str, it: int, min_dur: int) -> List[str]:
     """
-    Searches for stock videos based on a query.
-
-    Args:
-        query (str): The query to search for.
-        api_key (str): The API key to use.
-
-    Returns:
-        List[str]: A list of stock videos.
+    Searches for stock videos using Pexels, falling back to Pixabay if needed.
     """
-    
-    # Build headers
-    headers = {
-        "Authorization": api_key
-    }
+    # 1. Try Pexels
+    if os.getenv("PEXELS_API_KEY"):
+        results = search_pexels(query, os.getenv("PEXELS_API_KEY", ""), it, min_dur)
+        if results:
+            log(f"\t=> Pexels: \"{query}\" found {len(results)} Videos", "info")
+            return results
 
-    # Build URL
-    qurl = f"https://api.pexels.com/videos/search?query={query}&per_page={it}"
+    # 2. Try Pixabay
+    if os.getenv("PIXABAY_API_KEY"):
+        log("Pexels failed or not configured, trying Pixabay...", "info")
+        results = search_pixabay(query, os.getenv("PIXABAY_API_KEY", ""), it, min_dur)
+        if results:
+            log(f"\t=> Pixabay: \"{query}\" found {len(results)} Videos", "info")
+            return results
 
-    # Send the request
-    r = requests.get(qurl, headers=headers)
-
-    # Parse the response
-    response = r.json()
-
-    # Parse each video
-    raw_urls = []
-    video_url = []
-    video_res = 0
-    try:
-        # loop through each video in the result
-        for i in range(it):
-            #check if video has desired minimum duration
-            if response["videos"][i]["duration"] < min_dur:
-                continue
-            raw_urls = response["videos"][i]["video_files"]
-            temp_video_url = ""
-            
-            # loop through each url to determine the best quality
-            for video in raw_urls:
-                # Check if video has a valid download link
-                if ".com/video-files" in video["link"]:
-                    # Only save the URL with the largest resolution
-                    if (video["width"]*video["height"]) > video_res:
-                        temp_video_url = video["link"]
-                        video_res = video["width"]*video["height"]
-                        
-            # add the url to the return list if it's not empty
-            if temp_video_url != "":
-                video_url.append(temp_video_url)
-                
-    except Exception as e:
-        log("[-] No Videos found.", "error")
-        log(str(e), "error")
-
-    # Let user know
-    log(f"\t=> \"{query}\" found {len(video_url)} Videos", "info")
-
-    # Return the video url
-    return video_url
+    log("[-] No Videos found from any provider.", "error")
+    return []

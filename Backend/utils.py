@@ -121,12 +121,19 @@ def check_env_vars() -> None:
         SystemExit: If any required environment variables are missing.
     """
     try:
-        required_vars = ["PEXELS_API_KEY", "TIKTOK_SESSION_ID"]
+        # Require at least one stock video API key (Pexels OR Pixabay)
+        stock_video_keys = ["PEXELS_API_KEY", "PIXABAY_API_KEY"]
+        has_stock_key = any(os.getenv(var) and len(os.getenv(var, "")) > 0 for var in stock_video_keys)
+        
+        required_vars = ["TIKTOK_SESSION_ID"]
         missing_vars = []
         for var in required_vars:
             value = os.getenv(var)
             if value is None or len(value) == 0:
                 missing_vars.append(var)
+
+        if not has_stock_key:
+            missing_vars.append("PEXELS_API_KEY or PIXABAY_API_KEY")
 
         if missing_vars:
             missing_vars_str = ", ".join(missing_vars)
